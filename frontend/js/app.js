@@ -1,6 +1,6 @@
 // MomentCut — главный модуль приложения.
 import { API } from './api.js?v=19';
-import { formatTime, formatSize, parseTime, toast, speakerColor, speakerColorByName } from './utils.js?v=17';
+import { formatTime, formatSize, parseTime, toast, speakerColor, speakerColorByName, mergeCloseSegments } from './utils.js?v=18';
 import { Timeline } from './timeline.js?v=17';
 import { t, getLang, setLang, onLangChange } from './i18n.js?v=2';
 
@@ -1510,7 +1510,8 @@ function addSegmentFromWord(m) {
   const s = Math.max(0, m.start - pad);
   const e = Math.min(v.info.duration, m.end + pad);
   v.analysis.segments.push({ start: Math.round(s * 100) / 100, end: Math.round(e * 100) / 100, score: 0, peak: 0, enabled: true });
-  v.analysis.segments.sort((a, b) => a.start - b.start);
+  // Момент, примыкающий к существующему (пауза <= 3 c), не плодим отдельным.
+  v.analysis.segments = mergeCloseSegments(v.analysis.segments);
   renderTimeline();
   renderSegments();
   rebuildQueue();
@@ -1739,7 +1740,8 @@ function addSegmentFromCurrent() {
   if (e - s < 0.5) return;
   if (!v.analysis) v.analysis = { segments: [], heatmap: [], threshold: 0, info: v.info };
   v.analysis.segments.push({ start: Math.round(s * 100) / 100, end: Math.round(e * 100) / 100, score: 0, peak: 0, enabled: true });
-  v.analysis.segments.sort((a, b) => a.start - b.start);
+  // Момент, примыкающий к существующему (пауза <= 3 c), не плодим отдельным.
+  v.analysis.segments = mergeCloseSegments(v.analysis.segments);
   renderTimeline();
   renderSegments();
   rebuildQueue();

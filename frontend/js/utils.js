@@ -54,6 +54,32 @@ export function debounce(fn, ms = 250) {
   };
 }
 
+// Моменты, разделённые такой короткой паузой, считаются ОДНИМ моментом.
+export const SEGMENT_MERGE_GAP = 3.0;
+
+// Склеивает моменты, между которыми почти нет паузы (<= maxGap секунд).
+// Пересекающиеся сегменты НЕ склеиваются (у них отрицательный зазор).
+export function mergeCloseSegments(segments, maxGap = SEGMENT_MERGE_GAP) {
+  if (!Array.isArray(segments) || segments.length < 2) return segments || [];
+  const sorted = [...segments].sort((a, b) => a.start - b.start);
+  const out = [];
+  for (const seg of sorted) {
+    const prev = out[out.length - 1];
+    if (prev) {
+      const gap = seg.start - prev.end;
+      if (gap >= 0 && gap <= maxGap) {
+        prev.end = Math.round(Math.max(prev.end, seg.end) * 100) / 100;
+        prev.score = Math.max(prev.score || 0, seg.score || 0);
+        prev.peak = Math.max(prev.peak || 0, seg.peak || 0);
+        if (prev.enabled === false || seg.enabled === false) prev.enabled = false;
+        continue;
+      }
+    }
+    out.push({ ...seg });
+  }
+  return out;
+}
+
 // Палитра цветов для спикеров (диаризация речи).
 export const SPEAKER_COLORS = [
   '#22d3ee', '#f472b6', '#a78bfa', '#4ade80', '#fbbf24',

@@ -352,6 +352,79 @@ def extract_segments(score: np.ndarray, times: np.ndarray, duration: float,
     return out
 
 
+# Моменты, разделённые такой короткой паузой, считаются ОДНИМ моментом.
+MERGE_GAP = 3.0
+
+
+def merge_close_segments(segments: list[dict], max_gap: float = MERGE_GAP) -> list[dict]:
+    """Склеивает моменты, между которыми почти нет паузы (<= max_gap секунд).
+
+    Если два выделенных момента разделяет короткий невыделенный отрезок
+    (порядка 1-3 секунд), для пользователя это один непрерывный момент —
+    возвращаем его одним сегментом.
+
+    Пересекающиеся сегменты НЕ склеиваются (у них отрицательный зазор): так
+    сохраняется нарезка длинных участков по max_len в extract_segments
+    (её куски перекрываются на 2*pad).
+    """
+    if not segments:
+        return []
+
+    segs = sorted((dict(s) for s in segments),
+                  key=lambda s: float(s.get("start") or 0.0))
+    out: list[dict] = []
+    for seg in segs:
+        try:
+            start = float(seg.get("start"))
+            end = float(seg.get("end"))
+        except (TypeError, ValueError):
+            continue
+        if not np.isfinite(start) or not np.isfinite(end) or end <= start:
+            continue
+        seg["start"], seg["end"] = start, end
+
+        if out:
+            prev = out[-1]
+            gap = start - float(prev["end"])
+            if 0.0 <= gap <= max_gap:
+                _merge_into(prev, seg)
+                continue
+        out.append(seg)
+
+    for s in out:
+        s["start"] = round(float(s["start"]), 3)
+        s["end"] = round(float(s["end"]), 3)
+    return out
+
+
+def _merge_into(prev: dict, seg: dict) -> None:
+    """Склеивает seg в prev: границы — объединение, оценки — максимум."""
+    prev_len = float(prev["end"]) - float(prev["start"])
+    seg_len = float(seg["end"]) - float(seg["start"])
+    prev["start"] = min(float(prev["start"]), float(seg["start"]))
+    prev["end"] = max(float(prev["end"]), float(seg["end"]))
+
+    for key in ("score", "peak"):
+        try:
+            prev[key] = max(float(prev.get(key) or 0.0), float(seg.get(key) or 0.0))
+        except (TypeError, ValueError):
+            pass
+
+    # Если хотя бы одна часть была выключена пользователем — момент остаётся выключенным.
+    if prev.get("enabled") is False or seg.get("enabled") is False:
+        prev["enabled"] = False
+
+    # Источник (АЛГ/ИИ) берём у более длинной части.
+    src_prev, src_seg = prev.get("source"), seg.get("source")
+    if src_prev and src_seg and src_prev != src_seg and seg_len > prev_len:
+        prev["source"] = src_seg
+
+    r_prev = str(prev.get("reason") or "").strip()
+    r_seg = str(seg.get("reason") or "").strip()
+    if r_seg and r_seg != r_prev:
+        prev["reason"] = f"{r_prev}; {r_seg}" if r_prev else r_seg
+
+
 def _visual_signals(path: str, sample_fps: float, duration: float, engine: str):
     """Выбор пути анализа: GPU (аппаратное декодирование) или CPU (ffmpeg).
 

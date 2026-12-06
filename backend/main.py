@@ -109,6 +109,23 @@ def _drop_cache(vid: str) -> None:
         pass
 
 
+def _normalize_analysis(result):
+    """Склеивает моменты, разделённые короткой паузой (≤ MERGE_GAP секунд).
+
+    Применяется и к новому анализу, и к восстановленному из кеша (старые
+    результаты, полученные до появления склейки).
+    """
+    if not isinstance(result, dict):
+        return result
+    segs = result.get("segments")
+    if not isinstance(segs, list) or not segs:
+        return result
+    merged = analyzer.merge_close_segments(segs)
+    if merged == segs:
+        return result
+    return {**result, "segments": merged}
+
+
 def _load_library() -> None:
     """Восстанавливает VIDEOS из кеша (если файл на диске ещё существует)."""
     global VIDEOS
@@ -123,6 +140,11 @@ def _load_library() -> None:
             try:
                 rec = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(rec, dict) and rec.get("id") and Path(rec.get("path", "")).exists():
+                    norm = _normalize_analysis(rec.get("analysis"))
+                    if norm is not rec.get("analysis"):
+                        # Старый кеш: моменты склеены — сохраняем исправленное.
+                        rec["analysis"] = norm
+                        _save_cache(rec)
                     VIDEOS[rec["id"]] = rec
                 else:
                     p.unlink(missing_ok=True)
@@ -659,6 +681,11 @@ def analyze_video(vid: str, req: AnalyzeRequest):
                     seg.setdefault("source", "signals")
                 result["options"]["source"] = "signals"
 
+            # Короткие паузы между моментами (≤ MERGE_GAP секунд) — склеиваем
+            # в один момент: для пользователя это одно непрерывное событие.
+            result["segments"] = analyzer.merge_close_segments(
+                result.get("segments") or [])
+
             with VIDEOS_LOCK:
                 rec["analysis"] = result
                 _save_cache(rec)
@@ -1048,7 +1075,7 @@ def load_project(req: ProjectLoadRequest):
             "path": str(path),
             "thumb": item.get("thumb"),
             "info": item.get("info") or analyzer.probe_video(str(path)),
-            "analysis": item.get("analysis"),
+            "analysis": _normalize_analysis(item.get("analysis")),
             "speech": item.get("speech"),
             "external": bool(item.get("external")),
         }
